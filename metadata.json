@@ -1,0 +1,6 @@
+{
+  "name": "Routh Studio",
+  "description": "Interactive Control Systems Stability Laboratory for Routh-Hurwitz analysis, special cases, pole mapping, and root locus visualization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
