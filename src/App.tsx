@@ -40,6 +40,7 @@ export function App() {
       setTfFeedback(preset.tfFeedback ?? 'open-loop');
       setNumInput(preset.numerator ?? '1');
       setDenInput(preset.denominator ?? 's^3 + 3s^2 + 2s');
+      if (preset.denominator) setCharInput(preset.denominator);
       if (preset.defaultK !== undefined) setGainK(preset.defaultK);
       if (preset.kMax !== undefined) setKMax(preset.kMax);
     }
@@ -100,8 +101,8 @@ export function App() {
     if (mode !== 'transfer-function' || tfFeedback !== 'closed-loop' || numParsed.error || denParsed.error) {
       return null;
     }
-    return computeRootLocus(denParsed.coeffs, numParsed.coeffs, gainK, kMax);
-  }, [mode, tfFeedback, numParsed, denParsed, gainK, kMax]);
+    return computeRootLocus(denParsed.coeffs, numParsed.coeffs, 0, kMax);
+  }, [mode, tfFeedback, numParsed, denParsed, kMax]);
 
   const plotMode =
     mode === 'characteristic'

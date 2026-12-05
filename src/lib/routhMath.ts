@@ -378,7 +378,7 @@ export function solveRoots(rawCoeffs: number[], warmStart?: Complex[]): Complex[
           pv = cAdd(cMul(pv, z[i]), { re: p[k], im: 0 });
         }
 
-        if (cAbs(pv) < 1e-13) continue;
+        if (cAbs(pv) < 1e-15) continue;
         const w = cAbs(dpv) > 1e-15 ? cDiv(pv, dpv) : pv;
 
         let sum = { re: 0, im: 0 };
@@ -441,8 +441,8 @@ function runRouthPass(coeffs: number[], epsValue: number) {
 
   const rowZeroTol = (row: number[]) => {
     const scale = Math.max(1, ...row.map(Math.abs));
-    // Preserve O(eps^2) terms (~1e-10) when an epsilon substitution is active
-    return (hasPriorEpsilon ? 1e-12 : 1e-9) * scale;
+    // Preserve O(eps^2) terms (~1e-10) when an epsilon substitution is active while avoiding false zeros on large-scale rows
+    return (hasPriorEpsilon ? 1e-13 : 1e-12) * scale;
   };
 
   const handleRowSpecialCase = (rowIndex: number) => {
@@ -578,7 +578,7 @@ function formatRouthCell(
   }
 
   // Detect 1/ε or 1/ε² blow-up from comparing ε1 = 1e-5 vs ε2 = 2e-5 when ε is active
-  if (hasPriorEpsilon && Math.abs(val1) > 20 && Math.abs(val2) > 5) {
+  if (hasPriorEpsilon && Math.abs(val1) > 5 && Math.abs(val2) > 2) {
     const ratio = val1 / val2;
     if (ratio > 1.8 && ratio < 2.2) {
       const coeff = val1 * eps1;
@@ -697,13 +697,20 @@ export function buildRouthArray(rawCoeffs: number[]): RouthAnalysis {
     jOmegaCount = originZeroCount;
   }
 
+  if (degree === 0) {
+    jOmegaCount = 0;
+  }
+
   const lhpCount = Math.max(0, degree - rhpCount - jOmegaCount);
 
   let verdict: StabilityVerdict = 'stable';
   let verdictReason =
     'All first-column entries are strictly positive with zero sign changes; every pole lies strictly in the open Left-Half Plane (LHP).';
 
-  if (rhpCount > 0 || signChanges > 0) {
+  if (degree === 0) {
+    verdict = 'stable';
+    verdictReason = 'Constant polynomial (degree 0) has no dynamic poles in the s-plane.';
+  } else if (rhpCount > 0 || signChanges > 0) {
     verdict = 'unstable';
     const rhp = Math.max(rhpCount, signChanges);
     verdictReason = `Detected ${signChanges} sign change${signChanges === 1 ? '' : 's'} in the first column (${rhp} RHP pole${rhp === 1 ? '' : 's'} with Re(s) > 0).`;
@@ -712,7 +719,7 @@ export function buildRouthArray(rawCoeffs: number[]): RouthAnalysis {
     verdictReason = 'Repeated poles on the imaginary axis (or at s = 0) produce unbounded polynomial growth.';
   } else if (jOmegaCount > 0) {
     verdict = 'marginal';
-    verdictReason = `No RHP poles, but ${jOmegaCount} simple pole${jOmegaCount === 1 ? '' : 's'} lie on the jω-axis (sustained oscillation / integrator).`;
+    verdictReason = `No RHP poles, but ${jOmegaCount} simple pole${jOmegaCount === 1 ? ' lies' : 's lie'} on the jω-axis (sustained oscillation / integrator).`;
   }
 
   return {
@@ -737,6 +744,72 @@ export function buildRouthArray(rawCoeffs: number[]): RouthAnalysis {
   };
 }
 
+function matchRootsToPrev(prev: Complex[], next: Complex[]): Complex[] {
+  const n = prev.length;
+  if (n === 0 || next.length === 0) return [];
+  if (next.length === n) {
+    const used = new Array<boolean>(n).fill(false);
+    const assign = new Array<number>(n).fill(0);
+    for (let i = 0; i < n; i++) {
+      let bestJ = 0;
+      let bestD = Number.POSITIVE_INFINITY;
+      for (let j = 0; j < n; j++) {
+        if (used[j]) continue;
+        const dx = prev[i].re - next[j].re;
+        const dy = prev[i].im - next[j].im;
+        const d = dx * dx + dy * dy;
+        if (d < bestD) {
+          bestD = d;
+          bestJ = j;
+        }
+      }
+      assign[i] = bestJ;
+      used[bestJ] = true;
+    }
+
+    const dist2 = (i: number, j: number) => {
+      const dx = prev[i].re - next[j].re;
+      const dy = prev[i].im - next[j].im;
+      return dx * dx + dy * dy;
+    };
+
+    for (let pass = 0; pass < 16; pass++) {
+      let improved = false;
+      for (let a = 0; a < n; a++) {
+        for (let b = a + 1; b < n; b++) {
+          const curCost = dist2(a, assign[a]) + dist2(b, assign[b]);
+          const swapCost = dist2(a, assign[b]) + dist2(b, assign[a]);
+          if (swapCost + 1e-18 < curCost) {
+            const tmp = assign[a];
+            assign[a] = assign[b];
+            assign[b] = tmp;
+            improved = true;
+          }
+        }
+      }
+      if (!improved) break;
+    }
+
+    return assign.map((j) => next[j]);
+  }
+
+  // Fallback when degree changes (e.g., improper transfer function m > n)
+  const pool = [...next];
+  return prev.map((p) => {
+    let bestIdx = 0;
+    let bestD = Number.POSITIVE_INFINITY;
+    for (let j = 0; j < pool.length; j++) {
+      const d = (p.re - pool[j].re) ** 2 + (p.im - pool[j].im) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = j;
+      }
+    }
+    const [picked] = pool.splice(bestIdx, 1);
+    return picked ?? p;
+  });
+}
+
 export function computeRootLocus(
   denCoeffs: number[],
   numCoeffs: number[],
@@ -749,45 +822,149 @@ export function computeRootLocus(
   const openLoopZeros = solveRoots(num);
   const n = Math.max(0, den.length - 1);
   const m = Math.max(0, num.length - 1);
+  const isZeroDegLocus = (den[0] ?? 1) * (num[0] ?? 1) < 0;
 
-  const steps = 120;
-  const kValues: number[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    // Concentrate samples near K = 0 where breakaway points often occur
-    const k = kMax * (0.25 * t + 0.75 * t * t);
-    kValues.push(k);
+  interface LocusSample {
+    k: number;
+    roots: Complex[];
   }
 
+  const baseSteps = 160;
+  const samples: LocusSample[] = [];
+  if (n > 0) {
+    let prevRoots = openLoopPoles;
+    samples.push({ k: 0, roots: prevRoots });
+    for (let i = 1; i <= baseSteps; i++) {
+      const t = i / baseSteps;
+      // Concentrate samples near K = 0 where breakaway points and high curvature occur
+      const k = kMax * (0.15 * t + 0.35 * t * t + 0.5 * t * t * t);
+      const poly = combineClosedLoop(den, num, k);
+      const solved = solveRoots(poly, prevRoots.length === poly.length - 1 ? prevRoots : undefined);
+      const matched = matchRootsToPrev(prevRoots, solved);
+      samples.push({ k, roots: matched });
+      prevRoots = matched;
+    }
+
+    // Adaptive midpoint refinement across breakaway / break-in / high-velocity segments
+    const refScale = Math.max(1, ...openLoopPoles.map(cAbs), ...openLoopZeros.map(cAbs));
+    for (let pass = 0; pass < 3; pass++) {
+      if (samples.length >= 420) break;
+      const nextSamples: LocusSample[] = [samples[0]];
+      for (let i = 0; i < samples.length - 1; i++) {
+        const s0 = samples[i];
+        const s1 = samples[i + 1];
+        let maxJump = 0;
+        for (let b = 0; b < n; b++) {
+          const r0 = s0.roots[b];
+          const r1 = s1.roots[b];
+          if (r0 && r1) {
+            maxJump = Math.max(maxJump, Math.hypot(r1.re - r0.re, r1.im - r0.im));
+          }
+        }
+        if (
+          nextSamples.length < 420 &&
+          maxJump > 0.03 * refScale &&
+          s1.k - s0.k > Math.max(1e-8, kMax * 1e-5)
+        ) {
+          const kMid = 0.5 * (s0.k + s1.k);
+          const polyMid = combineClosedLoop(den, num, kMid);
+          const solvedMid = solveRoots(
+            polyMid,
+            s0.roots.length === polyMid.length - 1 ? s0.roots : undefined
+          );
+          const matchedMid = matchRootsToPrev(s0.roots, solvedMid);
+          nextSamples.push({ k: kMid, roots: matchedMid });
+        }
+        nextSamples.push(s1);
+      }
+      // Re-verify sequential continuity after midpoint insertion
+      for (let i = 1; i < nextSamples.length; i++) {
+        nextSamples[i] = {
+          k: nextSamples[i].k,
+          roots: matchRootsToPrev(nextSamples[i - 1].roots, nextSamples[i].roots),
+        };
+      }
+      samples.splice(0, samples.length, ...nextSamples);
+    }
+  }
+
+  const kValues = samples.map((s) => s.k);
   const branches: Complex[][] = Array.from({ length: n }, () => []);
-  let prevRoots = openLoopPoles;
-  const criticalGains: Array<{ k: number; omega: number }> = [];
-
-  for (let idx = 0; idx < kValues.length; idx++) {
-    const k = kValues[idx];
-    const poly = combineClosedLoop(den, num, k);
-    const roots = solveRoots(poly, prevRoots.length === poly.length - 1 ? prevRoots : undefined);
-
+  for (const s of samples) {
     for (let b = 0; b < n; b++) {
-      const r = roots[b] ?? { re: 0, im: 0 };
-      branches[b].push(r);
+      branches[b].push(s.roots[b] ?? { re: 0, im: 0 });
+    }
+  }
 
-      // Detect imaginary-axis crossings between idx-1 and idx
-      if (idx > 0 && prevRoots[b]) {
-        const rPrev = prevRoots[b];
-        if ((rPrev.re < -1e-4 && r.re > 1e-4) || (rPrev.re > 1e-4 && r.re < -1e-4)) {
-          // Avoid duplicate conjugate reports by only recording im >= 0
-          if (r.im >= -1e-4) {
-            const frac = Math.abs(rPrev.re) / (Math.abs(rPrev.re) + Math.abs(r.re));
-            const kCross = kValues[idx - 1] + frac * (k - kValues[idx - 1]);
-            const omegaCross = Math.abs(rPrev.im + frac * (r.im - rPrev.im));
-            criticalGains.push({ k: kCross, omega: omegaCross });
+  // Exact jω-axis crossings via sign-transition tracking + 24-step bisection
+  const criticalGains: Array<{ k: number; omega: number }> = [];
+  for (let b = 0; b < n; b++) {
+    let lastStrongIdx = -1;
+    for (let idx = 0; idx < samples.length; idx++) {
+      const rCur = samples[idx].roots[b];
+      if (!rCur) continue;
+      if (Math.abs(rCur.re) <= 1e-6) continue;
+
+      if (lastStrongIdx !== -1) {
+        const rPrev = samples[lastStrongIdx].roots[b];
+        if (rPrev.re * rCur.re < 0) {
+          let kLow = samples[lastStrongIdx].k;
+          let kHigh = samples[idx].k;
+          let reLow = rPrev.re;
+          let refPt: Complex = {
+            re: 0,
+            im:
+              rPrev.im +
+              (Math.abs(rPrev.re) / (Math.abs(rPrev.re) + Math.abs(rCur.re))) * (rCur.im - rPrev.im),
+          };
+
+          for (let iter = 0; iter < 24; iter++) {
+            const kMid = 0.5 * (kLow + kHigh);
+            const polyMid = combineClosedLoop(den, num, kMid);
+            const rootsMid = solveRoots(polyMid);
+            if (rootsMid.length === 0) break;
+            // Pick root closest to refPt
+            let bestRoot = rootsMid[0];
+            let bestDist = Number.POSITIVE_INFINITY;
+            for (const cand of rootsMid) {
+              const d = (cand.re - refPt.re) ** 2 + (cand.im - refPt.im) ** 2;
+              if (d < bestDist) {
+                bestDist = d;
+                bestRoot = cand;
+              }
+            }
+            refPt = bestRoot;
+            if (Math.abs(bestRoot.re) < 1e-10) {
+              kLow = kMid;
+              kHigh = kMid;
+              break;
+            }
+            if (bestRoot.re * reLow > 0) {
+              kLow = kMid;
+              reLow = bestRoot.re;
+            } else {
+              kHigh = kMid;
+            }
+          }
+
+          const kCross = 0.5 * (kLow + kHigh);
+          const omegaCross = Math.abs(refPt.im);
+          if (refPt.im >= -1e-4) {
+            const dup = criticalGains.some(
+              (c) =>
+                Math.abs(c.k - kCross) < Math.max(1e-4, kMax * 1e-3) &&
+                Math.abs(c.omega - omegaCross) < 1e-2
+            );
+            if (!dup) {
+              criticalGains.push({ k: kCross, omega: omegaCross });
+            }
           }
         }
       }
+      lastStrongIdx = idx;
     }
-    prevRoots = roots;
   }
+  criticalGains.sort((a, b) => a.k - b.k);
 
   const currentPoly = combineClosedLoop(den, num, currentK);
   const currentPoles = solveRoots(currentPoly);
@@ -801,30 +978,39 @@ export function computeRootLocus(
     const sumZ = openLoopZeros.reduce((acc, z) => acc + z.re, 0);
     asymptoteCentroid = (sumP - sumZ) / excess;
     for (let q = 0; q < excess; q++) {
-      asymptoteAnglesDeg.push(((2 * q + 1) * 180) / excess);
+      const deg = isZeroDegLocus ? (2 * q * 180) / excess : ((2 * q + 1) * 180) / excess;
+      asymptoteAnglesDeg.push(deg);
     }
   }
 
-  // Real-axis segments (odd number of real open-loop poles + zeros to the right)
+  // Real-axis segments: odd count to the right for 180° locus, even count to the right for 0° locus
   const realPoints = [
-    ...openLoopPoles.filter((p) => Math.abs(p.im) < 1e-5).map((p) => p.re),
-    ...openLoopZeros.filter((z) => Math.abs(z.im) < 1e-5).map((z) => z.re),
+    ...openLoopPoles.filter((p) => Math.abs(p.im) < 1e-4).map((p) => p.re),
+    ...openLoopZeros.filter((z) => Math.abs(z.im) < 1e-4).map((z) => z.re),
   ].sort((a, b) => b - a);
 
   const realAxisSegments: Array<[number, number]> = [];
-  for (let i = 0; i < realPoints.length; i += 2) {
-    const right = realPoints[i];
-    const left = realPoints[i + 1] ?? Number.NEGATIVE_INFINITY;
-    realAxisSegments.push([left, right]);
+  if (isZeroDegLocus) {
+    if (realPoints.length === 0) {
+      realAxisSegments.push([Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]);
+    } else {
+      realAxisSegments.push([realPoints[0], Number.POSITIVE_INFINITY]);
+      for (let i = 1; i < realPoints.length; i += 2) {
+        const right = realPoints[i];
+        const left = realPoints[i + 1] ?? Number.NEGATIVE_INFINITY;
+        realAxisSegments.push([left, right]);
+      }
+    }
+  } else {
+    for (let i = 0; i < realPoints.length; i += 2) {
+      const right = realPoints[i];
+      const left = realPoints[i + 1] ?? Number.NEGATIVE_INFINITY;
+      realAxisSegments.push([left, right]);
+    }
   }
 
   // Compute pleasant viewport bounds
-  const allPts = [
-    ...openLoopPoles,
-    ...openLoopZeros,
-    ...currentPoles,
-    ...branches.flat(),
-  ];
+  const allPts = [...openLoopPoles, ...openLoopZeros, ...branches.flat()];
   let minRe = -4;
   let maxRe = 2;
   let maxIm = 4;

@@ -3,10 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Complex, formatComplex, formatNumber, RootLocusResult } from '../lib/routhMath';
 
 interface SPlanePlotProps {
-  mode: 'characteristic' | 'closed-loop';
-  roots: Complex[];
+  mode: 'open-loop' | 'closed-loop' | 'characteristic';
+  roots: Complex[] | null;
+  openLoopZeros?: Complex[];
   rootLocus?: RootLocusResult | null;
   currentK?: number;
+  resetSignal?: string;
 }
 
 interface ViewportBounds {
@@ -18,7 +20,14 @@ interface ViewportBounds {
 
 const BRANCH_COLORS = ['#2563eb', '#7c3aed', '#0891b2', '#d97706', '#db2777', '#059669'];
 
-export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps) {
+export function SPlanePlot({
+  mode,
+  roots,
+  openLoopZeros = [],
+  rootLocus,
+  currentK,
+  resetSignal,
+}: SPlanePlotProps) {
   const [hoveredPole, setHoveredPole] = useState<{ label: string; point: Complex } | null>(null);
   const [customBounds, setCustomBounds] = useState<ViewportBounds | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -38,18 +47,42 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
   const plotH = height - 2 * pad;
 
   const baseBounds: ViewportBounds = useMemo(() => {
-    if (mode === 'closed-loop' && rootLocus) {
+    const aspect = plotW / plotH;
+    const fitIsotropic = (rawMinRe: number, rawMaxRe: number, rawMaxIm: number): ViewportBounds => {
+      const spanRe = Math.max(2, rawMaxRe - rawMinRe);
+      const spanIm = Math.max(4, 2 * rawMaxIm);
+      if (spanRe / spanIm < aspect) {
+        const targetSpanRe = spanIm * aspect;
+        const centerRe = 0.5 * (rawMinRe + rawMaxRe);
+        return {
+          minRe: centerRe - 0.5 * targetSpanRe,
+          maxRe: centerRe + 0.5 * targetSpanRe,
+          minIm: -0.5 * spanIm,
+          maxIm: 0.5 * spanIm,
+        };
+      }
+      const targetHalfIm = (spanRe / aspect) * 0.5;
       return {
-        minRe: rootLocus.bounds.minRe,
-        maxRe: rootLocus.bounds.maxRe,
-        minIm: -rootLocus.bounds.maxIm,
-        maxIm: rootLocus.bounds.maxIm,
+        minRe: rawMinRe,
+        maxRe: rawMaxRe,
+        minIm: -targetHalfIm,
+        maxIm: targetHalfIm,
       };
+    };
+
+    if (mode === 'closed-loop' && rootLocus) {
+      return fitIsotropic(
+        rootLocus.bounds.minRe,
+        rootLocus.bounds.maxRe,
+        Math.max(Math.abs(rootLocus.bounds.minIm), Math.abs(rootLocus.bounds.maxIm))
+      );
     }
     let minRe = -4;
     let maxRe = 2;
     let maxIm = 4;
-    for (const r of roots) {
+    const points = [...(roots ?? []), ...(mode === 'open-loop' ? openLoopZeros : [])];
+    for (const r of points) {
+      if (!Number.isFinite(r.re) || !Number.isFinite(r.im)) continue;
       minRe = Math.min(minRe, r.re);
       maxRe = Math.max(maxRe, r.re);
       maxIm = Math.max(maxIm, Math.abs(r.im));
@@ -58,18 +91,13 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
     const padRe = spanRe * 0.22;
     const padIm = Math.max(1, maxIm * 0.25);
     const finalMaxIm = Math.max(3, maxIm + padIm);
-    return {
-      minRe: minRe - padRe,
-      maxRe: Math.max(1.5, maxRe + padRe),
-      minIm: -finalMaxIm,
-      maxIm: finalMaxIm,
-    };
-  }, [mode, rootLocus, roots]);
+    return fitIsotropic(minRe - padRe, Math.max(1.5, maxRe + padRe), finalMaxIm);
+  }, [mode, openLoopZeros, plotH, plotW, rootLocus, roots]);
 
-  // Reset pan/zoom when mode changes
+  // Reset pan/zoom when mode or preset changes
   useEffect(() => {
     setCustomBounds(null);
-  }, [mode]);
+  }, [mode, resetSignal]);
 
   const bounds = customBounds ?? baseBounds;
 
@@ -207,7 +235,13 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
     return ticks;
   }, [bounds]);
 
-  const activeRoots = mode === 'closed-loop' && rootLocus ? rootLocus.currentPoles : roots;
+  const activeRoots = roots ?? (mode === 'closed-loop' && rootLocus ? rootLocus.currentPoles : []);
+  const displayedZeros =
+    mode === 'closed-loop' && rootLocus
+      ? rootLocus.openLoopZeros
+      : mode === 'open-loop'
+        ? openLoopZeros
+        : [];
 
   return (
     <div className="flex flex-col gap-4">
@@ -215,7 +249,11 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {mode === 'closed-loop' ? 'Complex s-Plane & Root Locus' : 'Complex s-Plane Pole Map'}
+              {mode === 'closed-loop'
+                ? 'Complex s-Plane & Root Locus'
+                : mode === 'open-loop'
+                  ? 'Open-Loop Pole-Zero Map'
+                  : 'Complex s-Plane Pole Map'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {mode === 'closed-loop'
@@ -223,7 +261,9 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
                     rootLocus?.kValues[rootLocus.kValues.length - 1] ?? 10,
                     1
                   )}] (active K = ${formatNumber(currentK ?? 0, 2)}) · Scroll to zoom, drag to pan`
-                : 'Exact numerical roots of P(s) = 0 · Scroll to zoom, drag to pan'}
+                : mode === 'open-loop'
+                  ? 'Open-loop poles (×) and zeros (○) of G(s) = N(s)/D(s) · Scroll to zoom, drag to pan'
+                  : 'Exact numerical roots of P(s) = 0 · Scroll to zoom, drag to pan'}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -365,7 +405,7 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
                       key={`real-seg-${i}`}
                       x1={left === Number.NEGATIVE_INFINITY ? pad : mapX(left)}
                       y1={originY}
-                      x2={mapX(right)}
+                      x2={right === Number.POSITIVE_INFINITY ? width - pad : mapX(right)}
                       y2={originY}
                       stroke="#3b82f6"
                       strokeOpacity={0.35}
@@ -411,22 +451,6 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
                     );
                   })}
 
-                  {/* Open-loop Zeros (circles) */}
-                  {rootLocus.openLoopZeros.map((z, i) => (
-                    <circle
-                      key={`ol-zero-${i}`}
-                      cx={mapX(z.re)}
-                      cy={mapY(z.im)}
-                      r={5}
-                      fill="none"
-                      stroke="#0ea5e9"
-                      strokeWidth={2}
-                      onMouseEnter={() => setHoveredPole({ label: 'Open-loop Zero', point: z })}
-                      onMouseLeave={() => setHoveredPole(null)}
-                      className="cursor-pointer"
-                    />
-                  ))}
-
                   {/* Open-loop Poles (muted X) */}
                   {rootLocus.openLoopPoles.map((p, i) => {
                     const x = mapX(p.re);
@@ -443,10 +467,53 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
                       </g>
                     );
                   })}
+
+                  {/* Critical jω-axis crossings */}
+                  {rootLocus.criticalGains.map((cg, i) => {
+                    const pts = cg.omega > 1e-4 ? [cg.omega, -cg.omega] : [0];
+                    return pts.map((omegaVal, j) => {
+                      const cx = mapX(0);
+                      const cy = mapY(omegaVal);
+                      return (
+                        <polygon
+                          key={`crit-${i}-${j}`}
+                          points={`${cx},${cy - 5} ${cx + 5},${cy} ${cx},${cy + 5} ${cx - 5},${cy}`}
+                          fill="#f59e0b"
+                          fillOpacity={0.85}
+                          stroke="#ffffff"
+                          strokeWidth={1}
+                          onMouseEnter={() =>
+                            setHoveredPole({
+                              label: `jω Crossing (K ≈ ${formatNumber(cg.k, 3)})`,
+                              point: { re: 0, im: omegaVal },
+                            })
+                          }
+                          onMouseLeave={() => setHoveredPole(null)}
+                          className="cursor-pointer"
+                        />
+                      );
+                    });
+                  })}
                 </>
               )}
 
-              {/* Active Closed-Loop / Characteristic Poles */}
+              {/* Open-loop Zeros (circles) */}
+              {displayedZeros.map((z, i) => (
+                <circle
+                  key={`ol-zero-${i}`}
+                  cx={mapX(z.re)}
+                  cy={mapY(z.im)}
+                  r={5}
+                  fill="none"
+                  stroke="#0ea5e9"
+                  strokeWidth={2}
+                  onMouseEnter={() => setHoveredPole({ label: 'Open-loop Zero', point: z })}
+                  onMouseLeave={() => setHoveredPole(null)}
+                  className="cursor-pointer"
+                />
+              ))}
+
+              {/* Active Closed-Loop / Open-Loop / Characteristic Poles */}
               {activeRoots.map((r, i) => {
                 const x = mapX(r.re);
                 const y = mapY(r.im);
@@ -456,7 +523,12 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
                     key={`active-pole-${i}`}
                     onMouseEnter={() =>
                       setHoveredPole({
-                        label: mode === 'closed-loop' ? `Closed-loop Pole (K=${formatNumber(currentK ?? 0, 2)})` : 'Pole',
+                        label:
+                          mode === 'closed-loop'
+                            ? `Closed-loop Pole (K=${formatNumber(currentK ?? 0, 2)})`
+                            : mode === 'open-loop'
+                              ? 'Open-loop Pole'
+                              : 'Pole',
                         point: r,
                       })
                     }
@@ -609,31 +681,41 @@ export function SPlanePlot({ mode, roots, rootLocus, currentK }: SPlanePlotProps
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {activeRoots.map((r, i) => {
-                const wn = Math.hypot(r.re, r.im);
-                const zeta = wn > 1e-6 ? -r.re / wn : 0;
-                const region =
-                  r.re > 1e-5
-                    ? { label: 'RHP', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' }
-                    : r.re < -1e-5
-                      ? { label: 'LHP', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' }
-                      : { label: 'jω-axis', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300' };
-                return (
-                  <tr key={i} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                    <td className="px-4 py-2 text-slate-400">p{i + 1}</td>
-                    <td className="px-4 py-2 font-medium text-slate-900 dark:text-slate-100">{formatComplex(r, 4)}</td>
-                    <td className="px-4 py-2">
-                      <span className={`inline-block rounded px-1.5 py-0.5 font-sans text-[11px] font-medium ${region.cls}`}>
-                        {region.label}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{formatNumber(wn, 3)}</td>
-                    <td className="px-4 py-2 text-slate-600 dark:text-slate-300">
-                      {wn > 1e-6 ? formatNumber(zeta, 3) : '—'}
-                    </td>
-                  </tr>
-                );
-              })}
+              {activeRoots.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-4 text-center font-sans text-xs text-slate-500 dark:text-slate-400">
+                    {roots === null
+                      ? 'Fix polynomial input errors to compute s-plane poles.'
+                      : 'No finite poles (constant degree-0 polynomial).'}
+                  </td>
+                </tr>
+              ) : (
+                activeRoots.map((r, i) => {
+                  const wn = Math.hypot(r.re, r.im);
+                  const zeta = wn > 1e-6 ? -r.re / wn : 0;
+                  const region =
+                    r.re > 1e-5
+                      ? { label: 'RHP', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' }
+                      : r.re < -1e-5
+                        ? { label: 'LHP', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' }
+                        : { label: 'jω-axis', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300' };
+                  return (
+                    <tr key={i} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="px-4 py-2 text-slate-400">p{i + 1}</td>
+                      <td className="px-4 py-2 font-medium text-slate-900 dark:text-slate-100">{formatComplex(r, 4)}</td>
+                      <td className="px-4 py-2">
+                        <span className={`inline-block rounded px-1.5 py-0.5 font-sans text-[11px] font-medium ${region.cls}`}>
+                          {region.label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{formatNumber(wn, 3)}</td>
+                      <td className="px-4 py-2 text-slate-600 dark:text-slate-300">
+                        {wn > 1e-6 ? formatNumber(zeta, 3) : '—'}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
