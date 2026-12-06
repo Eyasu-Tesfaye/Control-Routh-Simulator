@@ -1,4 +1,4 @@
-import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Maximize2, Move, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Complex, formatComplex, formatNumber, RootLocusResult } from '../lib/routhMath';
 
@@ -9,6 +9,9 @@ interface SPlanePlotProps {
   rootLocus?: RootLocusResult | null;
   currentK?: number;
   resetSignal?: string;
+  fullscreen?: boolean;
+  hidePolesTable?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 interface ViewportBounds {
@@ -27,10 +30,17 @@ export function SPlanePlot({
   rootLocus,
   currentK,
   resetSignal,
+  fullscreen = false,
+  hidePolesTable = false,
+  onToggleFullscreen,
 }: SPlanePlotProps) {
   const [hoveredPole, setHoveredPole] = useState<{ label: string; point: Complex } | null>(null);
   const [customBounds, setCustomBounds] = useState<ViewportBounds | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
+    width: 560,
+    height: 400,
+  });
 
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
@@ -40,11 +50,33 @@ export function SPlanePlot({
     startBounds: ViewportBounds;
   } | null>(null);
 
-  const width = 560;
-  const height = 400;
+  useEffect(() => {
+    if (!fullscreen) {
+      setContainerSize({ width: 560, height: 400 });
+      return;
+    }
+    const el = svgContainerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width >= 160 && rect.height >= 160) {
+        setContainerSize({
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        });
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fullscreen]);
+
+  const width = fullscreen ? containerSize.width : 560;
+  const height = fullscreen ? containerSize.height : 400;
   const pad = 44;
-  const plotW = width - 2 * pad;
-  const plotH = height - 2 * pad;
+  const plotW = Math.max(120, width - 2 * pad);
+  const plotH = Math.max(120, height - 2 * pad);
 
   const baseBounds: ViewportBounds = useMemo(() => {
     const aspect = plotW / plotH;
@@ -244,9 +276,16 @@ export function SPlanePlot({
         : [];
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+    <div className={fullscreen ? 'flex h-full min-h-0 flex-col' : 'flex flex-col gap-4'}>
+      <div
+        className={
+          fullscreen
+            ? 'flex h-full min-h-0 flex-col overflow-hidden bg-white dark:bg-slate-900/90'
+            : 'overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900/90'
+        }
+      >
+        {!fullscreen && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {mode === 'closed-loop'
@@ -312,10 +351,85 @@ export function SPlanePlot({
                 <span className="inline-block h-2.5 w-2.5 rounded-full bg-rose-500" /> RHP
               </span>
             </div>
+            {onToggleFullscreen && (
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                title="Expand to fullscreen simulator"
+                aria-label="Expand to fullscreen simulator"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:bg-white hover:text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Fullscreen</span>
+              </button>
+            )}
           </div>
         </div>
+        )}
 
-        <div ref={svgContainerRef} className="relative bg-slate-50/40 p-2 dark:bg-slate-950/40">
+        <div
+          ref={svgContainerRef}
+          className={
+            fullscreen
+              ? 'relative flex-1 min-h-0 overflow-hidden bg-slate-50/40 dark:bg-slate-950/40'
+              : 'relative bg-slate-50/40 p-2 dark:bg-slate-950/40'
+          }
+        >
+          {fullscreen && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute top-2.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-lg border border-slate-200/90 bg-white/90 px-2.5 py-1 shadow-xs backdrop-blur-xs dark:border-slate-700/90 dark:bg-slate-900/90"
+            >
+              <div className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-950">
+                <button
+                  type="button"
+                  onClick={() => applyZoom(1 / 1.35)}
+                  title="Zoom in"
+                  aria-label="Zoom in"
+                  className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <span className="px-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  {zoomFactor.toFixed(1)}×
+                </span>
+                <button
+                  type="button"
+                  onClick={() => applyZoom(1.35)}
+                  title="Zoom out"
+                  aria-label="Zoom out"
+                  className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                {customBounds && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomBounds(null)}
+                    title="Reset pan and zoom"
+                    aria-label="Reset view"
+                    className="ml-0.5 rounded border-l border-slate-200 p-1 pl-1.5 text-slate-600 hover:bg-white hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <span className="hidden items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 sm:inline-flex">
+                <Move className="h-3 w-3" /> Drag to pan
+              </span>
+              <div className="flex items-center gap-2.5 border-l border-slate-200 pl-2.5 text-[11px] font-medium dark:border-slate-700">
+                <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-500" /> LHP
+                </span>
+                <span className="flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-500" /> jω-axis
+                </span>
+                <span className="flex items-center gap-1 text-rose-700 dark:text-rose-300">
+                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-rose-500" /> RHP
+                </span>
+              </div>
+            </div>
+          )}
           <svg
             viewBox={`0 0 ${width} ${height}`}
             onPointerDown={handlePointerDown}
@@ -323,9 +437,9 @@ export function SPlanePlot({
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
             onDoubleClick={() => setCustomBounds(null)}
-            className={`h-auto w-full touch-none select-none ${
-              isDragging ? 'cursor-grabbing' : 'cursor-grab'
-            }`}
+            className={`${
+              fullscreen ? 'block h-full w-full' : 'h-auto w-full'
+            } touch-none select-none ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           >
             <defs>
               <clipPath id="splane-plot-area">
@@ -635,7 +749,7 @@ export function SPlanePlot({
 
         {/* Root Locus Critical Gains Summary */}
         {mode === 'closed-loop' && rootLocus && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/50">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/50">
             <div className="font-mono text-slate-600 dark:text-slate-300">
               {rootLocus.asymptoteCentroid !== null ? (
                 <>
@@ -662,63 +776,73 @@ export function SPlanePlot({
         )}
       </div>
 
-      {/* Computed Poles Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
-        <div className="border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Computed Poles &amp; Modal Parameters
-          </h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left font-mono text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
-                <th className="px-4 py-2 font-medium">#</th>
-                <th className="px-4 py-2 font-medium">Root (s)</th>
-                <th className="px-4 py-2 font-medium">Half-Plane</th>
-                <th className="px-4 py-2 font-medium">ωₙ (rad/s)</th>
-                <th className="px-4 py-2 font-medium">Damping (ζ)</th>
+      {!hidePolesTable && <PolesTable activeRoots={activeRoots} hasError={roots === null} />}
+    </div>
+  );
+}
+
+interface PolesTableProps {
+  activeRoots: Complex[];
+  hasError?: boolean;
+}
+
+export function PolesTable({ activeRoots, hasError = false }: PolesTableProps) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+      <div className="border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          Computed Poles &amp; Modal Parameters
+        </h3>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left font-mono text-xs">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+              <th className="px-4 py-2 font-medium">#</th>
+              <th className="px-4 py-2 font-medium">Root (s)</th>
+              <th className="px-4 py-2 font-medium">Half-Plane</th>
+              <th className="px-4 py-2 font-medium">ωₙ (rad/s)</th>
+              <th className="px-4 py-2 font-medium">Damping (ζ)</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            {activeRoots.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-4 py-4 text-center font-sans text-xs text-slate-500 dark:text-slate-400">
+                  {hasError
+                    ? 'Fix polynomial input errors to compute s-plane poles.'
+                    : 'No finite poles (constant degree-0 polynomial).'}
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {activeRoots.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-4 py-4 text-center font-sans text-xs text-slate-500 dark:text-slate-400">
-                    {roots === null
-                      ? 'Fix polynomial input errors to compute s-plane poles.'
-                      : 'No finite poles (constant degree-0 polynomial).'}
-                  </td>
-                </tr>
-              ) : (
-                activeRoots.map((r, i) => {
-                  const wn = Math.hypot(r.re, r.im);
-                  const zeta = wn > 1e-6 ? -r.re / wn : 0;
-                  const region =
-                    r.re > 1e-5
-                      ? { label: 'RHP', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' }
-                      : r.re < -1e-5
-                        ? { label: 'LHP', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' }
-                        : { label: 'jω-axis', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300' };
-                  return (
-                    <tr key={i} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-2 text-slate-400">p{i + 1}</td>
-                      <td className="px-4 py-2 font-medium text-slate-900 dark:text-slate-100">{formatComplex(r, 4)}</td>
-                      <td className="px-4 py-2">
-                        <span className={`inline-block rounded px-1.5 py-0.5 font-sans text-[11px] font-medium ${region.cls}`}>
-                          {region.label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{formatNumber(wn, 3)}</td>
-                      <td className="px-4 py-2 text-slate-600 dark:text-slate-300">
-                        {wn > 1e-6 ? formatNumber(zeta, 3) : '—'}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+            ) : (
+              activeRoots.map((r, i) => {
+                const wn = Math.hypot(r.re, r.im);
+                const zeta = wn > 1e-6 ? -r.re / wn : 0;
+                const region =
+                  r.re > 1e-5
+                    ? { label: 'RHP', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' }
+                    : r.re < -1e-5
+                      ? { label: 'LHP', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' }
+                      : { label: 'jω-axis', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300' };
+                return (
+                  <tr key={i} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <td className="px-4 py-2 text-slate-400">p{i + 1}</td>
+                    <td className="px-4 py-2 font-medium text-slate-900 dark:text-slate-100">{formatComplex(r, 4)}</td>
+                    <td className="px-4 py-2">
+                      <span className={`inline-block rounded px-1.5 py-0.5 font-sans text-[11px] font-medium ${region.cls}`}>
+                        {region.label}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{formatNumber(wn, 3)}</td>
+                    <td className="px-4 py-2 text-slate-600 dark:text-slate-300">
+                      {wn > 1e-6 ? formatNumber(zeta, 3) : '—'}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
       </div>
     </div>
   );

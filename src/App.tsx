@@ -1,7 +1,7 @@
-import { Activity, Moon, RotateCcw, Sliders, Sun } from 'lucide-react';
+import { Activity, Maximize2, Minimize2, Moon, RotateCcw, Sliders, Sun } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { RouthTable } from './components/RouthTable';
-import { SPlanePlot } from './components/SPlanePlot';
+import { PolesTable, SPlanePlot } from './components/SPlanePlot';
 import { SYSTEM_PRESETS, SystemPreset } from './lib/presets';
 import {
   buildRouthArray,
@@ -14,6 +14,7 @@ import {
 
 export function App() {
   const [dark, setDark] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [mode, setMode] = useState<'transfer-function' | 'characteristic'>('transfer-function');
   const [tfFeedback, setTfFeedback] = useState<'open-loop' | 'closed-loop'>('open-loop');
   const [activePresetId, setActivePresetId] = useState<string>('stable-cubic');
@@ -30,6 +31,15 @@ export function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isFullscreen]);
 
   const applyPreset = (preset: SystemPreset) => {
     setActivePresetId(preset.id);
@@ -111,6 +121,273 @@ export function App() {
         ? 'closed-loop'
         : 'open-loop';
 
+  if (isFullscreen) {
+    return (
+      <div className="fixed inset-0 z-40 flex h-screen w-screen flex-col overflow-hidden bg-[#F1F5F9] text-[#0F172A] transition-colors dark:bg-[#0B1120] dark:text-[#F1F5F9]">
+        {/* Compact Simulator Header */}
+        <header className="shrink-0 border-b border-slate-200/80 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/90">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950">
+                  <Activity className="h-4 w-4" />
+                </div>
+                <div>
+                  <h1 className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">
+                    Routh Studio
+                  </h1>
+                </div>
+              </div>
+
+              {/* Preset Selector */}
+              <div className="flex items-center gap-1.5">
+                <span className="hidden text-[11px] font-semibold uppercase tracking-wider text-slate-400 sm:inline">
+                  Preset:
+                </span>
+                <select
+                  aria-label="Select laboratory preset"
+                  value={activePresetId}
+                  onChange={(e) => {
+                    const found = SYSTEM_PRESETS.find((p) => p.id === e.target.value);
+                    if (found) applyPreset(found);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {!activePresetId && <option value="">Custom System</option>}
+                  {SYSTEM_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      [{p.tag}] {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setMode('transfer-function')}
+                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    mode === 'transfer-function'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  Transfer Function G(s)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('characteristic')}
+                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    mode === 'characteristic'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  Characteristic P(s)
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDark((d) => !d)}
+                aria-label="Toggle color theme"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(false)}
+                title="Exit Fullscreen (Esc)"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:border-slate-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+              >
+                <Minimize2 className="h-3.5 w-3.5" />
+                <span>Exit Fullscreen</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Middle Split Simulator Workspace (Left: Array + Poles | Right: Full-Height Complex s-Plane) */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-12">
+          <aside className="max-h-[42vh] min-h-0 overflow-y-auto border-b border-slate-200 bg-slate-100/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/50 lg:col-span-5 lg:max-h-none lg:border-r lg:border-b-0 xl:col-span-4">
+            <div className="flex flex-col gap-4">
+              <RouthTable analysis={routhAnalysis} />
+              <PolesTable activeRoots={routhAnalysis?.roots ?? []} hasError={routhAnalysis === null} />
+            </div>
+          </aside>
+
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden lg:col-span-7 xl:col-span-8">
+            <SPlanePlot
+              mode={plotMode}
+              roots={routhAnalysis?.roots ?? null}
+              openLoopZeros={openLoopZeros}
+              rootLocus={rootLocus}
+              currentK={gainK}
+              resetSignal={`${mode}-${tfFeedback}-${activePresetId}-fullscreen`}
+              fullscreen={true}
+              hidePolesTable={true}
+              onToggleFullscreen={() => setIsFullscreen(false)}
+            />
+          </section>
+        </div>
+
+        {/* Sticky Non-Overlapping Bottom Simulator Control Dock */}
+        <footer className="shrink-0 border-t border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-4px_20px_-10px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+          {mode === 'characteristic' ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex min-w-[240px] flex-1 items-center gap-2">
+                <label
+                  htmlFor="fs-char-input"
+                  className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                >
+                  P(s) =
+                </label>
+                <input
+                  id="fs-char-input"
+                  type="text"
+                  value={charInput}
+                  onChange={(e) => handleCharInputChange(e.target.value)}
+                  placeholder="e.g. s^4 + 2s^3 + 3s^2 + 6s + 2  or  N(s) / D(s)"
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+                <span className="text-slate-400">Coeffs: </span>
+                {charParsed.error ? '—' : `[${charParsed.coeffs.join(', ')}]`}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Evaluation Target Toggle */}
+              <div className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+                <button
+                  type="button"
+                  onClick={() => setTfFeedback('open-loop')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    tfFeedback === 'open-loop'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  Open-Loop D(s)=0
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTfFeedback('closed-loop')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    tfFeedback === 'closed-loop'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  Unity Feedback 1+K·G(s)=0
+                </button>
+              </div>
+
+              {/* Numerator N(s) */}
+              <div className="flex min-w-[150px] flex-1 items-center gap-1.5">
+                <label
+                  htmlFor="fs-num-input"
+                  className="shrink-0 font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                >
+                  N(s):
+                </label>
+                <input
+                  id="fs-num-input"
+                  type="text"
+                  value={numInput}
+                  onChange={(e) => {
+                    setActivePresetId('');
+                    setNumInput(e.target.value);
+                  }}
+                  placeholder="s + 5"
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+
+              {/* Denominator D(s) */}
+              <div className="flex min-w-[200px] flex-[1.5] items-center gap-1.5">
+                <label
+                  htmlFor="fs-den-input"
+                  className="shrink-0 font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                >
+                  D(s):
+                </label>
+                <input
+                  id="fs-den-input"
+                  type="text"
+                  value={denInput}
+                  onChange={(e) => {
+                    setActivePresetId('');
+                    setDenInput(e.target.value);
+                  }}
+                  placeholder="s^3 + 6s^2 + 11s + 6"
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+
+              {/* Loop Gain K Controls */}
+              {tfFeedback === 'closed-loop' && (
+                <div className="flex min-w-[260px] flex-[1.4] items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 dark:border-slate-800 dark:bg-slate-950">
+                  <span className="flex shrink-0 items-center gap-1 font-mono text-xs font-semibold text-sky-600 dark:text-sky-400">
+                    <Sliders className="h-3.5 w-3.5" /> K
+                  </span>
+                  <input
+                    id="fs-gain-slider"
+                    aria-label="Loop Gain K"
+                    type="range"
+                    min={0}
+                    max={kMax}
+                    step={kMax / 200}
+                    value={gainK}
+                    onChange={(e) => setGainK(Number(e.target.value))}
+                    className="h-1.5 flex-1 cursor-pointer accent-sky-600 dark:accent-sky-400"
+                  />
+                  <input
+                    aria-label="Loop Gain K value"
+                    type="number"
+                    min={0}
+                    max={kMax}
+                    step={0.1}
+                    value={Number(gainK.toFixed(3))}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val)) setGainK(Math.max(0, Math.min(kMax, val)));
+                    }}
+                    className="w-16 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300"
+                  />
+                  <label className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-slate-400">
+                    Max
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={kMax}
+                      onChange={(e) => {
+                        const v = Math.max(1, Number(e.target.value) || 10);
+                        setKMax(v);
+                        if (gainK > v) setGainK(v);
+                      }}
+                      className="w-12 rounded border border-slate-300 bg-white px-1 py-0.5 text-right font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
+          {inputError && (
+            <p className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">{inputError}</p>
+          )}
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F1F5F9] text-[#0F172A] transition-colors dark:bg-[#0B1120] dark:text-[#F1F5F9]">
       {/* Top Bar */}
@@ -156,6 +433,16 @@ export function App() {
                 Characteristic P(s)
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(true)}
+              title="Launch Fullscreen Control Simulator"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Simulator Mode</span>
+            </button>
 
             <button
               type="button"
@@ -390,6 +677,7 @@ export function App() {
               rootLocus={rootLocus}
               currentK={gainK}
               resetSignal={`${mode}-${tfFeedback}-${activePresetId}`}
+              onToggleFullscreen={() => setIsFullscreen(true)}
             />
           </div>
         </div>
